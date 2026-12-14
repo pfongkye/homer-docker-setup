@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the stack, exposes homer and gitlab through ngrok, and points the
-# GitLab project webhook at the new homer URL. Ctrl-C stops the tunnels.
+# GitLab project webhook, the GitHub webhook and the Slack app at the new homer
+# URL. Ctrl-C stops the tunnels.
 # Prerequisites and required .env keys: see the "Prerequisites" and "Daily use" README sections.
 set -euo pipefail
 
@@ -79,6 +80,9 @@ for command in manifest.get("features", {}).get("slash_commands", []):
 settings = manifest.get("settings", {})
 if "interactivity" in settings:
     point(settings["interactivity"], "request_url", base + "/interactive", "interactivity")
+    # Slack asks this URL for the options of a select that loads them, such as
+    # the search of release configurations. Homer serves it on the same route.
+    point(settings["interactivity"], "message_menu_options_url", base + "/interactive", "options load")
 if "event_subscriptions" in settings:
     point(settings["event_subscriptions"], "request_url", base + "/event", "event subscriptions")
 if changes:
@@ -118,15 +122,111 @@ update_slack_manifest() {
   echo "  updated"
 }
 
+# Prints why a GitHub API call failed, from its HTTP status and its answer.
+github_error() {
+  local status=$1 body=$2 curl_error=$3 repo=$4 message
+  message=$(python3 -c '
+import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("message", ""))
+except Exception:
+    print("")' "$body" 2>/dev/null || true)
+  case "$status" in
+    000) echo "cannot reach $GITHUB_API_URL (${curl_error:-no answer})" ;;
+    401) echo "GitHub refuses the token (401 ${message:-Bad credentials}); check GITHUB_WEBHOOK_TOKEN, or GITHUB_TOKEN if you use that one" ;;
+    403) echo "the token may not manage the webhooks of $repo (403 $message); a classic token needs the write:repo_hook or repo scope, a fine-grained token needs the Webhooks permission with write access" ;;
+    404) echo "GitHub does not find $repo or its webhook (404 $message); check GITHUB_WEBHOOK_REPO and GITHUB_WEBHOOK_ID, and that the token can see the webhooks of the repository" ;;
+    422) echo "GitHub refuses the new webhook settings (422 $message)" ;;
+    *) echo "GitHub answered $status $message" ;;
+  esac
+}
+
+# Calls the GitHub API. Prints the HTTP status, or 000 when there is no answer.
+# The answer goes to $github_body, the curl error to $github_curl_error.
+github_api() {
+  local method=$1 path=$2
+  curl -sS -o "$github_body" -w '%{http_code}' -X "$method" \
+    -H "Authorization: Bearer $github_token" \
+    -H "Accept: application/vnd.github+json" \
+    -H "Content-Type: application/json" \
+    --data @- "$GITHUB_API_URL$path" 2>"$github_curl_error" || printf '000'
+}
+
+# Points the webhook of the GitHub repository at the new homer URL. A failure
+# never stops the script: the tunnels and GitLab work without GitHub. Each
+# failure says why, and gives the URL to set by hand.
+update_github_webhook() {
+  local url="$1/api/v1/homer/github" repo secret hook_id status data
+  local github_token github_body github_curl_error
+  give_up() {
+    echo "warning: GitHub webhook not updated: $*" >&2
+    echo "  set its Payload URL by hand to $url" >&2
+    rm -f "${github_body:-}" "${github_curl_error:-}"
+    return 0
+  }
+
+  repo=$(env_value GITHUB_WEBHOOK_REPO)
+  if [[ -z "$repo" ]]; then
+    echo "GITHUB_WEBHOOK_REPO not set, skipping the GitHub webhook"
+    return 0
+  fi
+  [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+    || { give_up "GITHUB_WEBHOOK_REPO must be owner/name, not '$repo'"; return 0; }
+  github_token=$(env_value GITHUB_WEBHOOK_TOKEN)
+  [[ -n "$github_token" ]] || github_token=$(env_value GITHUB_TOKEN)
+  [[ -n "$github_token" ]] \
+    || { give_up "no token; set GITHUB_WEBHOOK_TOKEN, or GITHUB_TOKEN"; return 0; }
+  secret=$(env_value GITHUB_SECRET)
+  [[ -n "$secret" ]] \
+    || { give_up "GITHUB_SECRET is not set; homer refuses GitHub requests without it"; return 0; }
+  GITHUB_API_URL=$(env_value GITHUB_API_URL https://api.github.com)
+  github_body=$(mktemp "${TMPDIR:-/tmp}/jug-homer-github.XXXXXX")
+  github_curl_error=$(mktemp "${TMPDIR:-/tmp}/jug-homer-github-err.XXXXXX")
+
+  hook_id=$(env_value GITHUB_WEBHOOK_ID)
+  if [[ -z "$hook_id" ]]; then
+    status=$(github_api GET "/repos/$repo/hooks?per_page=100" </dev/null)
+    if [[ "$status" != 200 ]]; then
+      give_up "$(github_error "$status" "$github_body" "$(cat "$github_curl_error")" "$repo")"
+      return 0
+    fi
+    # The webhook of homer is the one whose URL ends with the homer GitHub route.
+    hook_id=$(python3 -c '
+import json, sys
+ids = [str(h["id"]) for h in json.load(open(sys.argv[1]))
+       if h.get("config", {}).get("url", "").rstrip("/").endswith("/api/v1/homer/github")]
+print(" ".join(ids))' "$github_body" 2>/dev/null || true)
+    case "$hook_id" in
+      "") give_up "$repo has no webhook whose URL ends with /api/v1/homer/github; create it one time in the repository settings, or set GITHUB_WEBHOOK_ID"; return 0 ;;
+      *" "*) give_up "$repo has several homer webhooks (ids: $hook_id); set GITHUB_WEBHOOK_ID to the right one"; return 0 ;;
+    esac
+  fi
+  [[ "$hook_id" =~ ^[0-9]+$ ]] \
+    || { give_up "GITHUB_WEBHOOK_ID must be a number, not '$hook_id'"; return 0; }
+
+  if [[ "$DRY_RUN" == true ]]; then
+    echo "Dry run: would update GitHub webhook $hook_id of $repo to $url"
+    rm -f "$github_body" "$github_curl_error"
+    return 0
+  fi
+  echo "Updating GitHub webhook $hook_id of $repo to $url"
+  # The secret and the content type are sent again, so that GitHub cannot drop them.
+  data=$(URL="$url" SECRET="$secret" python3 -c '
+import json, os
+print(json.dumps({"url": os.environ["URL"], "content_type": "json", "secret": os.environ["SECRET"]}))')
+  status=$(printf '%s' "$data" | github_api PATCH "/repos/$repo/hooks/$hook_id/config")
+  if [[ "$status" != 200 ]]; then
+    give_up "$(github_error "$status" "$github_body" "$(cat "$github_curl_error")" "$repo")"
+    return 0
+  fi
+  rm -f "$github_body" "$github_curl_error"
+}
+
 check_prerequisites() {
   local cmd
   for cmd in docker ngrok curl python3 grep sed; do
     command -v "$cmd" >/dev/null || fail "'$cmd' is not installed or not on PATH"
   done
-  [[ -f .env ]] || fail ".env is missing; copy .env.example to .env and fill it in"
-  # Without the file, the bind mount would make docker create a directory in its place.
-  [[ -f homer-config/projects.json ]] \
-    || fail "homer-config/projects.json is missing; copy homer-config/projects.example.json and fill it in"
   docker info >/dev/null 2>&1 || fail "the docker daemon is not reachable"
   docker compose up --help 2>/dev/null | grep -q -- '--wait-timeout' \
     || fail "docker compose v2 with 'up --wait' is required"
@@ -213,6 +313,8 @@ else
     --data-urlencode "token=$GITLAB_SECRET" \
     "$GITLAB_LOCAL_URL/api/v4/projects/${GITLAB_WEBHOOK_PROJECT//\//%2F}/hooks/$GITLAB_WEBHOOK_ID"
 fi
+
+update_github_webhook "$homer_url"
 
 if [[ -n "$SLACK_APP_ID" ]]; then
   update_slack_manifest "$homer_url"
