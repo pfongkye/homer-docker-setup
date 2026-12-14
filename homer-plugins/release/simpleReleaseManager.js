@@ -78,4 +78,7 @@ async function getReleaseStateUpdate(_release, deploymentHook, options) {
 exports.default = {
   isReadyToRelease,
   getReleaseStateUpdate,
+  // A Homer that keeps the release configuration in its database offers a
+  // release manager in Slack only for the providers that it declares.
+  providers: ["gitlab"],
 };

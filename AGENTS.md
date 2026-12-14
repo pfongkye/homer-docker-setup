@@ -39,9 +39,13 @@ setting.
     project, webhook, `projects.json`
   * `docs/how-to/gitlab-runner.md` – registering the runner, why each flag
   * `docs/how-to/slack-app.md` – Slack app, tokens, channel IDs
+  * `docs/how-to/github.md` – optional: a GitHub repository, its webhook,
+    the GitHub keys of `start-tunnels.sh`
+  * `docs/how-to/release-config-in-slack.md` – optional: test a Homer image
+    that keeps the release configuration in its database
   * `docs/how-to/troubleshooting.md` – known failures and fixes
 * `start-tunnels.sh` – starts the stack, the ngrok tunnels, updates the
-  GitLab webhook and the Slack app manifest
+  GitLab webhook, the GitHub webhook and the Slack app manifest
 * `homer-plugins/release/simpleReleaseManager.js` – release manager plugin
   mounted into Homer; waits for a `build_image` job
 * `homer-config/projects.example.json` – template of the projects Homer

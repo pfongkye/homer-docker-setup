@@ -53,7 +53,7 @@ flowchart LR
 
 ```bash
 ./start-tunnels.sh --dry-run   # starts everything, prints the planned webhook and Slack changes only
-./start-tunnels.sh             # starts everything and updates the webhook and the Slack app
+./start-tunnels.sh             # starts everything and updates the webhooks and the Slack app
 ```
 
 The script keeps the tunnels open until Ctrl-C. Stop the stack with `docker compose down` (data stays in the docker volumes; `docker compose down -v` deletes it).
@@ -68,7 +68,11 @@ The script keeps the tunnels open until Ctrl-C. Stop the stack with `docker comp
 | `GITLAB_WEBHOOK_ID` | `1` | the number in `/-/hooks/<id>/edit` |
 | `GITLAB_NGROK_DOMAIN` | `my-name.ngrok-free.dev` | optional static ngrok domain; unset gives a random URL |
 | `HOMER_PORT` | `3000` | optional, defaults to 3000 |
-| `SLACK_APP_ID` | `A0123456789` | optional; when set, the app's slash command, interactivity and event subscription URLs point to Homer |
+| `GITHUB_WEBHOOK_REPO` | `owner/name` | optional; when set, the GitHub webhook of that repository points to Homer, see [github.md](docs/how-to/github.md) |
+| `GITHUB_WEBHOOK_TOKEN` | | optional, defaults to `GITHUB_TOKEN`; must be able to change the repository's webhooks |
+| `GITHUB_WEBHOOK_ID` | `123456789` | optional; without it the script finds the webhook whose URL ends with `/api/v1/homer/github` |
+| `GITHUB_SECRET` | | set again as the GitHub webhook secret |
+| `SLACK_APP_ID` | `A0123456789` | optional; when set, the app's slash command, interactivity, options load and event subscription URLs point to Homer |
 | `SLACK_CONFIG_ACCESS_TOKEN` | `xoxe.xoxp-…` | app configuration token, 12 h |
 | `SLACK_CONFIG_REFRESH_TOKEN` | `xoxe-…` | single use; the script rotates an expired access token and writes both new tokens back to `.env` |
 
