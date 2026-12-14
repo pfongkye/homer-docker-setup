@@ -32,6 +32,28 @@ The free ngrok plan allows one agent session. Stop the other `ngrok` process.
 
 The Slack refresh token was already used or revoked. Generate a new token pair (see [slack-app.md](slack-app.md#2-tokens-for-env)) and update `.env`.
 
+## `start-tunnels.sh`: `warning: GitHub webhook not updated`
+
+The script goes on without GitHub. The warning gives the cause, see [github.md](github.md#4-when-the-update-fails).
+
+## Homer does not answer in Slack, its log says `getaddrinfo EAI_AGAIN slack.com`
+
+The container cannot resolve outside names, while the host can. Seen once: the IPv6 half of each lookup timed out through docker's default resolver, and Node then fails the whole lookup. Give the `homer` service its own DNS servers in a `docker-compose.override.yml`, then `docker compose up -d homer`:
+
+```yaml
+services:
+  homer:
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+```
+
+Remove the lines when lookups work without them. Commands sent to Homer in the meantime are lost: run them again.
+
+## The release configuration modal shows a project id, not its path
+
+Seen with a Homer image that keeps the release configuration in its database (see [release-config-in-slack.md](release-config-in-slack.md)). Homer reads the project paths once, at its start, and GitLab was not healthy yet: Homer's log has `Cannot read the path of gitlab project …`. Restart Homer once GitLab is healthy: `docker compose restart homer`.
+
 ## Homer fails to start after a fresh clone
 
 `homer-config/projects.json` was missing when the container was created, so docker created a directory in its place. Remove it, copy `projects.example.json`, then `docker compose up -d homer`.
