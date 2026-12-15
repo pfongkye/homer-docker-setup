@@ -23,14 +23,16 @@ Then `./start-tunnels.sh`. To go back, delete the override file: the migration o
 
 ## 2. What happens to `projects.json`
 
-- At its first start, Homer copies `homer-config/projects.json` into a `ReleaseConfigs` table. Its log says `Imported <n> release configuration(s) from projects.json. The file is not read again.`
+- At its first start, Homer copies `homer-config/projects.json` into a `ReleaseConfigs` table, and records the import in a `ReleaseConfigImports` table. Its log says `Imported <n> release configuration(s) from projects.json. The file is not read again.`
 - After that, a change in `projects.json` has no effect.
-- The import runs again only when the table is empty. So if you remove every configuration in Slack and restart Homer, the entries of the file come back. Keep one configuration to avoid that during a test.
+- The import runs one time. If you remove every configuration in Slack and restart Homer, nothing comes back.
+- To import the file again, delete the rows of `ReleaseConfigImports` and restart Homer: `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB" -c "DELETE FROM \"ReleaseConfigImports\""'`. Homer then copies the entries of the projects that have no configuration.
+- While Homer starts, it answers 503 to Slack, GitLab and GitHub. A command sent in that time fails: send it again.
 
 ## 3. Manage the configuration in Slack
 
 - `/homer release config` opens a modal to create, change or remove a release configuration.
-- `/homer release config <gitlab|github> <project id or path>` opens one project from any channel.
+- `/homer release config <gitlab|github> <project id or path>` opens one project from any channel. Give the numeric id or the exact path, such as `group/project`: a part of the name is not enough.
 - `/homer release` lists the projects whose release channel is the current channel. A new configuration starts with the current channel as its release channel: change it if the project is released from another one.
 - Homer posts each change in the release channel and the notification channels of the project. Invite the app to these channels.
 - While a release of a project is in progress, Homer refuses a change of its release manager or release channel, and its removal.
