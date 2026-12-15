@@ -52,7 +52,7 @@ Remove the lines when lookups work without them. Commands sent to Homer in the m
 
 ## The release configuration modal shows a project id, not its path
 
-Seen with a Homer image that keeps the release configuration in its database (see [release-config-in-slack.md](release-config-in-slack.md)). Homer reads the project paths once, at its start, and GitLab was not healthy yet: Homer's log has `Cannot read the path of gitlab project …`. Restart Homer once GitLab is healthy: `docker compose restart homer`.
+Seen with a Homer image that keeps the release configuration in its database (see [release-config-in-slack.md](release-config-in-slack.md)). Homer reads the missing project paths at its start, and GitLab was not healthy yet: Homer's log has `Cannot read the path of gitlab project …`. Restart Homer once GitLab is healthy (`docker compose restart homer`), or save the configuration again in Slack: a save reads the path again.
 
 ## Homer fails to start after a fresh clone
 
